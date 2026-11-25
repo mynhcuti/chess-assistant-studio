@@ -1,0 +1,22 @@
+{
+  "name": "novachess-coach",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Trợ lý phân tích cờ vua & huấn luyện viên chiến thuật thời gian thực cho Chess.com và Lichess.org",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "check": "npm run typecheck && npm run build"
+  },
+  "dependencies": {
+    "chess.js": "^1.0.0-beta.8",
+    "stockfish": "^19.0.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

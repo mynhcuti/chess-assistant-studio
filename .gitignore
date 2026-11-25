@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Stockfish 19 WASM binaries (automatically synced from node_modules/stockfish/bin during build)
+public/engine/*.js
+public/engine/*.wasm
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

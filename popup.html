@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NovaChess Studio</title>
+  <link rel="stylesheet" href="/src/popup/popup.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">♔</div>
+        <div>
+          <h1 class="brand-name">NovaChess Studio</h1>
+          <p class="brand-caption">Trợ lý phân tích Chess.com & Lichess</p>
+        </div>
+      </div>
+      <label class="switch" title="Bật hoặc tắt trợ lý phân tích">
+        <input id="enabled" type="checkbox" checked>
+        <span class="switch-slider"></span>
+      </label>
+    </header>
+
+    <main class="content">
+      <!-- Khối cấu hình phân tích & chế độ chơi -->
+      <section class="panel">
+        <h2 class="section-heading">Chế độ vận hành & Động cơ</h2>
+
+        <div class="field">
+          <span class="label">Phương thức hỗ trợ</span>
+          <div class="segmented" role="radiogroup" aria-label="Phương thức hỗ trợ">
+            <label class="seg-option">
+              <input type="radio" name="operationMode" value="suggest" checked>
+              <span>Gợi ý</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="operationMode" value="coach">
+              <span>Huấn luyện</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="operationMode" value="auto">
+              <span>Tự động đi</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="label" for="engineVariant">Động cơ Stockfish (v19.0.1)</label>
+          <select id="engineVariant" class="control">
+            <option value="full">Stockfish 19 Full WASM (BigNet ~3640 ELO — Mạnh nhất)</option>
+            <option value="lite">Stockfish 19 Lite WASM (SmallNet 1.8 MB — Siêu nhẹ, nhanh)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="label" for="thinkingStyle">Phong cách chiến thuật</label>
+          <select id="thinkingStyle" class="control">
+            <option value="balanced">Đại kiện tướng cân bằng</option>
+            <option value="aggressive">Tấn công chủ động</option>
+            <option value="mate_hunt">Săn chiếu hết tối đa</option>
+            <option value="solid_defense">Phòng thủ kiên cố</option>
+            <option value="human_club">Người chơi tự nhiên (~1650 ELO)</option>
+          </select>
+          <p id="styleHint" class="hint"></p>
+        </div>
+
+        <div class="slider-grid">
+          <div class="field">
+            <div class="label-inline">
+              <label class="label" for="depth">Độ sâu (Depth)</label>
+              <output id="depthVal" class="value-pill">16</output>
+            </div>
+            <input id="depth" type="range" min="8" max="24" value="16" class="range">
+          </div>
+
+          <div class="field">
+            <div class="label-inline">
+              <label class="label" for="skillLevel">Kỹ năng (Skill)</label>
+              <output id="skillVal" class="value-pill">20</output>
+            </div>
+            <input id="skillLevel" type="range" min="0" max="20" value="20" class="range">
+          </div>
+        </div>
+
+        <div class="slider-grid">
+          <div class="field">
+            <label class="label" for="multiPv">Số mũi tên biến (Multi-PV)</label>
+            <select id="multiPv" class="control">
+              <option value="1">1 biến tối ưu nhất</option>
+              <option value="2">2 biến dẫn đầu</option>
+              <option value="3" selected>3 biến dẫn đầu</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="label" for="theme">Giao diện màu</label>
+            <select id="theme" class="control">
+              <option value="staunton">Staunton (Đá phiến & Đồng)</option>
+              <option value="obsidian">Obsidian (Đêm xanh thẫm)</option>
+              <option value="ivory">Ivory (Ngà voi cổ điển)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="toggles">
+          <label class="check-row">
+            <input id="showHud" type="checkbox" checked>
+            <span>Hiển thị bảng phân tích nổi trên trang cờ</span>
+          </label>
+          <label class="check-row">
+            <input id="showArrows" type="checkbox" checked>
+            <span>Vẽ mũi tên nước đi đề xuất trên bàn cờ</span>
+          </label>
+          <label class="check-row">
+            <input id="showThreatArrow" type="checkbox" checked>
+            <span>Vẽ mũi tên đỏ nét đứt báo phản ứng đối phương</span>
+          </label>
+          <label class="check-row">
+            <input id="showEvalBar" type="checkbox" checked>
+            <span>Hiển thị thanh tỷ lệ thắng (Eval Bar) cạnh bàn cờ</span>
+          </label>
+          <div class="color-row">
+            <label for="primaryArrowColor">Màu mũi tên chính</label>
+            <input id="primaryArrowColor" type="color" value="#2ea06b">
+          </div>
+        </div>
+
+        <div class="actions">
+          <button id="saveEngineBtn" type="button" class="btn btn-primary">Lưu thiết lập cờ</button>
+          <button id="openHudBtn" type="button" class="btn">Mở lại HUD</button>
+        </div>
+        <p id="engineStatus" class="feedback" role="status"></p>
+      </section>
+
+      <!-- Khối cấu hình Huấn luyện viên AI -->
+      <section class="panel">
+        <h2 class="section-heading">Huấn luyện viên AI giải thích thế cờ</h2>
+
+        <div class="field">
+          <label class="label" for="llmProvider">Nhà cung cấp mô hình</label>
+          <select id="llmProvider" class="control">
+            <option value="gemini">Google Gemini (Miễn phí qua AI Studio)</option>
+            <option value="ollama_web">Ollama Web (Đám mây ollama.com)</option>
+            <option value="openai">OpenAI (GPT-4o mini)</option>
+            <option value="deepseek">DeepSeek (DeepSeek-V3)</option>
+            <option value="groq">Groq Cloud (Llama 3.3 tốc độ cao)</option>
+            <option value="openrouter">OpenRouter (Đa mô hình)</option>
+            <option value="custom">Endpoint tùy chỉnh / Ollama nội bộ</option>
+          </select>
+        </div>
+
+        <div id="customEndpointWrap" class="field" hidden>
+          <label class="label" for="llmEndpoint">Địa chỉ Endpoint API</label>
+          <input id="llmEndpoint" type="url" class="control" placeholder="http://localhost:11434/v1/chat/completions">
+        </div>
+
+        <div id="customModelWrap" class="field" hidden>
+          <label class="label" for="llmModel">Tên định danh Model</label>
+          <input id="llmModel" type="text" list="llmModelSuggestions" class="control" placeholder="Ví dụ: gemma4:31b, qwen2.5:7b">
+          <datalist id="llmModelSuggestions"></datalist>
+        </div>
+
+        <div class="field">
+          <label class="label" for="llmApiKey">Khóa API</label>
+          <div class="key-row">
+            <input id="llmApiKey" type="password" class="control" placeholder="Dán khóa API của bạn...">
+            <button id="toggleKeyBtn" type="button" class="btn btn-small">Hiện</button>
+          </div>
+          <p id="providerHint" class="hint"></p>
+        </div>
+
+        <div class="actions">
+          <button id="saveAiBtn" type="button" class="btn btn-primary">Lưu khóa AI</button>
+          <button id="testAiBtn" type="button" class="btn">Kiểm tra khóa</button>
+        </div>
+        <p id="aiStatus" class="feedback" role="status"></p>
+      </section>
+
+      <!-- Khối chẩn đoán kết nối -->
+      <section class="panel">
+        <div class="diag-head">
+          <h2 class="section-heading" style="margin:0;">Chẩn đoán kết nối hệ thống</h2>
+          <button id="runDiagBtn" type="button" class="btn btn-small">Kiểm tra ngay</button>
+        </div>
+        <div id="diagLog" class="diag-log">
+          <div class="diag-item muted">Bấm “Kiểm tra ngay” để xác minh Stockfish WASM, tiến trình ngầm và tab bàn cờ.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/src/popup/popup.ts"></script>
+</body>
+</html>
