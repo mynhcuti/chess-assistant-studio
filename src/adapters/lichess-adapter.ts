@@ -5,8 +5,12 @@ import {
   computeSquareScreenCenter,
   inferBasicCastling,
   inferEnPassantSquare,
+  inferTurnFromPlacementDiff,
   matrixToPlacement,
 } from './types';
+
+const STARTING_PLACEMENT = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+const STARTING_FEN = `${STARTING_PLACEMENT} w KQkq - 0 1`;
 
 const ROLE_MAP: Record<string, string> = {
   king: 'k',
@@ -27,6 +31,12 @@ const PROMO_ROLE_NAME: Record<string, string> = {
 export class LichessAdapter implements BoardAdapter {
   readonly platform = 'lichess.org' as const;
   private lastPlacement: string | null = null;
+  private lastFen: string | null = null;
+
+  resetState(): void {
+    this.lastPlacement = null;
+    this.lastFen = null;
+  }
 
   findBoardElement(): HTMLElement | null {
     const boards = Array.from(document.querySelectorAll<HTMLElement>('cg-board'));
@@ -107,21 +117,69 @@ export class LichessAdapter implements BoardAdapter {
     const domPlacement = this.scrapePlacement(boardEl);
     if (!domPlacement) return null;
 
-    // 1. Tái tạo chính xác từ biên bản nước đi Lichess (kwdb / move)
+    // 0. Vị trí quân không đổi -> trả về FEN cũ tức thì (<0.2 ms)
+    if (domPlacement === this.lastPlacement && this.lastFen) {
+      return this.lastFen;
+    }
+
+    if (domPlacement === STARTING_PLACEMENT && this.countMoveListPlies() === 0) {
+      this.lastPlacement = domPlacement;
+      this.lastFen = STARTING_FEN;
+      return STARTING_FEN;
+    }
+
+    // 1. Khớp nhanh 1 nước đi hợp lệ từ FEN trước đó (~0.3 ms)
+    const stepped = this.trySingleMoveFromLastFen(domPlacement);
+    if (stepped) {
+      this.lastPlacement = domPlacement;
+      this.lastFen = stepped;
+      return stepped;
+    }
+
+    // 2. Tái tạo chính xác từ biên bản nước đi Lichess (lấy khớp cuối cùng tránh lặp thế cờ)
     const replayed = this.tryReplayFromMoveList(domPlacement);
     if (replayed && validateChessFen(replayed)) {
       this.lastPlacement = domPlacement;
+      this.lastFen = replayed;
       return replayed;
     }
 
-    // 2. Dựng trực tiếp từ cg-board (Puzzle, Board Editor, From Position)
-    const turn = this.detectActiveTurn(boardEl);
+    // 3. Dựng trực tiếp từ cg-board: ưu tiên hiệu ma trận quân cờ trước/sau
+    const diffTurn = inferTurnFromPlacementDiff(this.lastPlacement, domPlacement);
+    const turn = diffTurn ?? this.detectActiveTurn(boardEl);
     const castling = inferBasicCastling(domPlacement);
     const ep = inferEnPassantSquare(this.lastPlacement, domPlacement, turn);
-    this.lastPlacement = domPlacement;
 
     const fen = `${domPlacement} ${turn} ${castling} ${ep} 0 1`;
-    return validateChessFen(fen) ? fen : null;
+    if (validateChessFen(fen)) {
+      this.lastPlacement = domPlacement;
+      this.lastFen = fen;
+      return fen;
+    }
+    return null;
+  }
+
+  private trySingleMoveFromLastFen(targetPlacement: string): string | null {
+    if (!this.lastFen) return null;
+    try {
+      const chess = new Chess(this.lastFen);
+      const moves = chess.moves({ verbose: true });
+      for (const mv of moves) {
+        chess.move(mv);
+        const fen = chess.fen();
+        if (fen.split(' ')[0] === targetPlacement) {
+          return fen;
+        }
+        chess.undo();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private countMoveListPlies(): number {
+    return document.querySelectorAll<HTMLElement>('l4x kwdb, rm6 kwdb, .tview2 move:not(.empty)').length;
   }
 
   private tryReplayFromMoveList(targetPlacement: string): string | null {
@@ -131,6 +189,7 @@ export class LichessAdapter implements BoardAdapter {
     if (moveNodes.length === 0) return null;
 
     const chess = new Chess();
+    let lastMatchedFen: string | null = null;
     for (const node of moveNodes) {
       const raw = (node.textContent ?? '').trim().split(/\s+/)[0];
       if (!raw || /^\d+\./.test(raw)) continue;
@@ -140,10 +199,10 @@ export class LichessAdapter implements BoardAdapter {
         break;
       }
       if (chess.fen().split(' ')[0] === targetPlacement) {
-        return chess.fen();
+        lastMatchedFen = chess.fen();
       }
     }
-    return null;
+    return lastMatchedFen;
   }
 
   private scrapePlacement(boardEl: HTMLElement): string | null {
@@ -205,7 +264,19 @@ export class LichessAdapter implements BoardAdapter {
   }
 
   private detectActiveTurn(boardEl: HTMLElement): 'w' | 'b' {
-    // Ô last-move chứa quân vừa đi xong
+    // 1. Ưu tiên đồng hồ đang chạy
+    if (document.querySelector('.rclock-white.running')) return 'w';
+    if (document.querySelector('.rclock-black.running')) return 'b';
+
+    const flipped = this.isFlipped(boardEl);
+    if (document.querySelector('.rclock-bottom.running')) {
+      return flipped ? 'b' : 'w';
+    }
+    if (document.querySelector('.rclock-top.running')) {
+      return flipped ? 'w' : 'b';
+    }
+
+    // 2. Ô last-move chuyên biệt của Lichess chứa quân vừa đi xong
     const lastMoveSquares = Array.from(boardEl.querySelectorAll<HTMLElement>('square.last-move'));
     const pieces = Array.from(boardEl.querySelectorAll<HTMLElement>('piece:not(.ghost)'));
 
@@ -227,14 +298,11 @@ export class LichessAdapter implements BoardAdapter {
       }
     }
 
-    // Dự phòng bằng đồng hồ Lichess (.rclock-bottom.running)
-    const flipped = this.isFlipped(boardEl);
-    if (document.querySelector('.rclock-bottom.running')) {
-      return flipped ? 'b' : 'w';
+    const plyCount = this.countMoveListPlies();
+    if (plyCount > 0) {
+      return plyCount % 2 === 0 ? 'w' : 'b';
     }
-    if (document.querySelector('.rclock-top.running')) {
-      return flipped ? 'w' : 'b';
-    }
+
     return 'w';
   }
 }

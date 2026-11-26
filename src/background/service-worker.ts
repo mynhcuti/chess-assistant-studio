@@ -40,8 +40,21 @@ chrome.runtime.onInstalled.addListener(async () => {
   ensureOffscreenDocument().catch(() => {});
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === 'novachess_offscreen') return false;
+
+  if (msg?.target === 'novachess_sw_progress') {
+    if (typeof msg.tabId === 'number') {
+      chrome.tabs
+        .sendMessage(msg.tabId, {
+          type: 'ANALYSIS_PROGRESS',
+          requestId: msg.requestId,
+          result: msg.result,
+        })
+        .catch(() => {});
+    }
+    return false;
+  }
 
   if (msg?.type === 'PING_ENGINE') {
     (async () => {
@@ -72,6 +85,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           type: 'OFFSCREEN_ANALYZE',
           fen: msg.fen,
           config: msg.config,
+          requestId: msg.requestId,
+          tabId: sender.tab?.id,
         });
         sendResponse(res);
       } catch (err) {

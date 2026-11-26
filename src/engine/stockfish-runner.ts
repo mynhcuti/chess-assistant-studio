@@ -13,12 +13,19 @@ interface PendingJob {
   fen: string;
   turn: 'w' | 'b';
   config: Partial<AppConfig>;
+  cacheKey: string;
+  multiPv: number;
   lines: Map<number, PVLine>;
   maxDepthSeen: number;
+  lastProgressDepth: number;
+  lastProgressAt: number;
+  onProgress?: (partial: AnalysisResult) => void;
   resolve: (res: AnalysisResult) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
+
+const MAX_CACHE_ENTRIES = 160;
 
 export class StockfishRunner {
   private worker: Worker | null = null;
@@ -28,6 +35,14 @@ export class StockfishRunner {
   private initPromise: Promise<void> | null = null;
   private readyCallbacks: Array<() => void> = [];
   private activeJob: PendingJob | null = null;
+
+  // Giữ nguyên các tùy chọn UCI đã thiết lập để KHÔNG xóa bảng băm (Transposition Table) giữa các nước
+  private appliedHash: number | null = null;
+  private appliedSkill: number | null = null;
+  private appliedMultiPv: number | null = null;
+
+  // Bộ nhớ đệm kết quả cho thế cờ trùng lặp (phản hồi 0 ms)
+  private resultCache = new Map<string, AnalysisResult>();
 
   async ensureReady(variant: EngineVariant = 'full'): Promise<void> {
     if (this.isReady && this.worker && this.activeVariant === variant) return;
@@ -60,6 +75,10 @@ export class StockfishRunner {
           }
 
           if (line === 'uciok') {
+            // Thiết lập Hash 1 lần duy nhất lúc khởi động để giữ nóng bảng băm suốt ván đấu
+            const hashMb = variant === 'full' ? 64 : 32;
+            worker.postMessage(`setoption name Hash value ${hashMb}`);
+            this.appliedHash = hashMb;
             worker.postMessage('isready');
             return;
           }
@@ -101,7 +120,7 @@ export class StockfishRunner {
     return this.engineName;
   }
 
-  private waitReadyOk(timeoutMs = 1200): Promise<void> {
+  private waitReadyOk(timeoutMs = 150): Promise<void> {
     if (!this.worker) return Promise.resolve();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -124,11 +143,88 @@ export class StockfishRunner {
     });
   }
 
+  private buildAnalysisResult(
+    job: PendingJob,
+    rawBest: string,
+    rawPonder: string | null,
+  ): AnalysisResult {
+    const collected = Array.from(job.lines.values()).sort((a, b) => a.multipv - b.multipv);
+    const style = job.config.thinkingStyle ?? 'balanced';
+    const picked = selectOptimalLine(collected, job.fen, style);
+
+    const bestMove = picked?.chosen.uci ?? rawBest;
+    const bestMoveSan = picked?.chosen.san ?? uciToSan(job.fen, bestMove);
+    const ponderCandidate =
+      picked && picked.chosen.uci !== rawBest
+        ? picked.chosen.pv[1] ?? null
+        : picked?.chosen.pv[1] ?? rawPonder;
+
+    let ponderSan: string | null = null;
+    if (ponderCandidate && ponderCandidate.length >= 4) {
+      try {
+        const chess = new Chess(job.fen);
+        chess.move({
+          from: bestMove.slice(0, 2) as Square,
+          to: bestMove.slice(2, 4) as Square,
+          promotion: bestMove.length >= 5 ? (bestMove[4].toLowerCase() as PieceSymbol) : undefined,
+        });
+        ponderSan = uciToSan(chess.fen(), ponderCandidate);
+      } catch {
+        ponderSan = ponderCandidate;
+      }
+    }
+
+    const primaryLine = picked?.chosen ?? collected[0];
+    return {
+      fen: job.fen,
+      turn: job.turn,
+      bestMove,
+      bestMoveSan,
+      ponder: ponderCandidate,
+      ponderSan,
+      whiteEval: primaryLine?.whiteEval ?? 0,
+      whiteMateIn: primaryLine?.whiteMateIn ?? null,
+      lines: collected,
+      selectionReason: picked?.reason ?? 'Nước đi chuẩn từ Stockfish 19.',
+      depthReached: job.maxDepthSeen || (job.config.depth ?? 14),
+    };
+  }
+
+  private maybeEmitProgress(job: PendingJob, depth: number, multipv: number): void {
+    if (!job.onProgress) return;
+    if (depth < 7) return;
+    // Chỉ phát khi vừa xong biến cuối trong đợt hoặc đạt mốc độ sâu mới
+    const isEndOfDepthPass = multipv >= job.multiPv || job.lines.size >= job.multiPv;
+    if (!isEndOfDepthPass && depth < 10) return;
+
+    const now = performance.now();
+    const isFirstEmit = job.lastProgressDepth === 0;
+    const depthImproved = depth >= job.lastProgressDepth + 2;
+    const enoughTime = now - job.lastProgressAt >= 85;
+
+    if (!isFirstEmit && !(depthImproved && enoughTime)) return;
+
+    const bestLine = job.lines.get(1);
+    if (!bestLine?.uci) return;
+
+    job.lastProgressDepth = depth;
+    job.lastProgressAt = now;
+    try {
+      const partial = this.buildAnalysisResult(job, bestLine.uci, bestLine.pv[1] ?? null);
+      job.onProgress(partial);
+    } catch {
+      // Ignore partial build errors
+    }
+  }
+
   private handleEngineOutput(line: string): void {
     const job = this.activeJob;
     if (!job) return;
 
     if (line.startsWith('info ') && line.includes(' pv ')) {
+      // Bỏ qua các dòng bound tạm thời (lowerbound/upperbound) để tránh nhảy điểm
+      if (line.includes(' lowerbound ') || line.includes(' upperbound ')) return;
+
       const pvMatch = line.match(/\bpv\s+([a-h1-8qrbn\s]+)/);
       if (!pvMatch) return;
 
@@ -175,6 +271,8 @@ export class StockfishRunner {
           depth,
         });
       }
+
+      this.maybeEmitProgress(job, depth, multipv);
       return;
     }
 
@@ -191,83 +289,67 @@ export class StockfishRunner {
         return;
       }
 
-      const collected = Array.from(job.lines.values()).sort((a, b) => a.multipv - b.multipv);
-      const style = job.config.thinkingStyle ?? 'balanced';
-      const picked = selectOptimalLine(collected, job.fen, style);
-
-      const bestMove = picked?.chosen.uci ?? rawBest;
-      const bestMoveSan = picked?.chosen.san ?? uciToSan(job.fen, bestMove);
-      const ponderCandidate =
-        picked && picked.chosen.uci !== rawBest
-          ? picked.chosen.pv[1] ?? null
-          : picked?.chosen.pv[1] ?? rawPonder;
-
-      let ponderSan: string | null = null;
-      if (ponderCandidate && ponderCandidate.length >= 4) {
-        try {
-          const chess = new Chess(job.fen);
-          chess.move({
-            from: bestMove.slice(0, 2) as Square,
-            to: bestMove.slice(2, 4) as Square,
-            promotion: bestMove.length >= 5 ? (bestMove[4].toLowerCase() as PieceSymbol) : undefined,
-          });
-          ponderSan = uciToSan(chess.fen(), ponderCandidate);
-        } catch {
-          ponderSan = ponderCandidate;
-        }
+      const result = this.buildAnalysisResult(job, rawBest, rawPonder);
+      if (this.resultCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = this.resultCache.keys().next().value;
+        if (oldest) this.resultCache.delete(oldest);
       }
-
-      const primaryLine = picked?.chosen ?? collected[0];
-      job.resolve({
-        fen: job.fen,
-        turn: job.turn,
-        bestMove,
-        bestMoveSan,
-        ponder: ponderCandidate,
-        ponderSan,
-        whiteEval: primaryLine?.whiteEval ?? 0,
-        whiteMateIn: primaryLine?.whiteMateIn ?? null,
-        lines: collected,
-        selectionReason: picked?.reason ?? 'Nước đi chuẩn từ Stockfish.',
-        depthReached: job.maxDepthSeen || (job.config.depth ?? 16),
-      });
+      this.resultCache.set(job.cacheKey, result);
+      job.resolve(result);
     }
   }
 
-  async analyze(fen: string, config: Partial<AppConfig> = {}): Promise<AnalysisResult> {
+  async analyze(
+    fen: string,
+    config: Partial<AppConfig> = {},
+    onProgress?: (partial: AnalysisResult) => void,
+  ): Promise<AnalysisResult> {
     if (!validateChessFen(fen)) {
       throw new Error('Chuỗi FEN bàn cờ không hợp lệ.');
     }
 
     const variant: EngineVariant = config.engineVariant ?? 'full';
+    const styleId = config.thinkingStyle ?? 'balanced';
+    const profile = THINKING_STYLES[styleId] ?? THINKING_STYLES.balanced;
+
+    const targetDepth = Math.max(4, Math.min(24, (config.depth ?? 14) + profile.depthOffset));
+    const targetMovetime = Math.max(120, Math.round((config.movetime ?? 550) * profile.movetimeFactor));
+    const skill = profile.skillOverride ?? config.skillLevel ?? 20;
+    const multiPv = Math.max(1, Math.min(4, config.multiPv ?? 3));
+
+    const cacheKey = `${variant}:${fen}:${targetDepth}:${skill}:${multiPv}:${styleId}`;
+    const cached = this.resultCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     await this.ensureReady(variant);
 
     if (this.activeJob) {
       this.stop('Cancelled');
-      await this.waitReadyOk(450);
+      await this.waitReadyOk(150);
     }
 
     const turn = (fen.trim().split(/\s+/)[1] as 'w' | 'b') || 'w';
-    const styleId = config.thinkingStyle ?? 'balanced';
-    const profile = THINKING_STYLES[styleId] ?? THINKING_STYLES.balanced;
-
-    const targetDepth = Math.max(4, Math.min(25, (config.depth ?? 16) + profile.depthOffset));
-    const targetMovetime = Math.round((config.movetime ?? 1400) * profile.movetimeFactor);
-    const skill = profile.skillOverride ?? config.skillLevel ?? 20;
-    const multiPv = Math.max(1, Math.min(4, config.multiPv ?? 3));
-    const hashMb = variant === 'full' ? 32 : 16;
+    const desiredHash = variant === 'full' ? 64 : 32;
 
     return new Promise<AnalysisResult>((resolve, reject) => {
-      const timeoutMs = targetMovetime + 3500;
+      const timeoutMs = targetMovetime + 2800;
       const timer = setTimeout(() => {
         if (this.activeJob?.resolve === resolve) {
+          const fallbackLine = this.activeJob.lines.get(1);
           try {
             this.worker?.postMessage('stop');
           } catch {
             // Ignore
           }
+          const finishedJob = this.activeJob;
           this.activeJob = null;
-          reject(new Error('Quá thời gian phân tích nước đi.'));
+          if (fallbackLine?.uci) {
+            resolve(this.buildAnalysisResult(finishedJob, fallbackLine.uci, fallbackLine.pv[1] ?? null));
+          } else {
+            reject(new Error('Quá thời gian phân tích nước đi.'));
+          }
         }
       }, timeoutMs);
 
@@ -275,17 +357,32 @@ export class StockfishRunner {
         fen,
         turn,
         config,
+        cacheKey,
+        multiPv,
         lines: new Map(),
         maxDepthSeen: 0,
+        lastProgressDepth: 0,
+        lastProgressAt: 0,
+        onProgress,
         resolve,
         reject,
         timer,
       };
 
       try {
-        this.worker?.postMessage(`setoption name Hash value ${hashMb}`);
-        this.worker?.postMessage(`setoption name Skill Level value ${skill}`);
-        this.worker?.postMessage(`setoption name MultiPV value ${multiPv}`);
+        // Chỉ gửi setoption khi thực sự thay đổi giá trị -> bảo toàn 100% Transposition Table!
+        if (this.appliedHash !== desiredHash) {
+          this.worker?.postMessage(`setoption name Hash value ${desiredHash}`);
+          this.appliedHash = desiredHash;
+        }
+        if (this.appliedSkill !== skill) {
+          this.worker?.postMessage(`setoption name Skill Level value ${skill}`);
+          this.appliedSkill = skill;
+        }
+        if (this.appliedMultiPv !== multiPv) {
+          this.worker?.postMessage(`setoption name MultiPV value ${multiPv}`);
+          this.appliedMultiPv = multiPv;
+        }
         this.worker?.postMessage(`position fen ${fen}`);
         this.worker?.postMessage(`go depth ${targetDepth} movetime ${targetMovetime}`);
       } catch (err) {
@@ -320,6 +417,9 @@ export class StockfishRunner {
     this.activeVariant = null;
     this.isReady = false;
     this.initPromise = null;
+    this.appliedHash = null;
+    this.appliedSkill = null;
+    this.appliedMultiPv = null;
     if (this.activeJob) {
       clearTimeout(this.activeJob.timer);
       const job = this.activeJob;

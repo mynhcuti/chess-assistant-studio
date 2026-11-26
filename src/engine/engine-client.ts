@@ -2,24 +2,62 @@ import type { AnalysisResult, AppConfig } from '../core/types';
 
 export class EngineClient {
   private pendingCancel: (() => void) | null = null;
+  private activeRequestId: string | null = null;
+  private activeProgressCb: ((partial: AnalysisResult) => void) | null = null;
   private fallbackFrame: HTMLIFrameElement | null = null;
   private frameReady = false;
 
-  async analyze(fen: string, config: Partial<AppConfig>): Promise<AnalysisResult> {
-    this.stop();
+  constructor() {
+    if (globalThis.chrome?.runtime?.onMessage) {
+      chrome.runtime.onMessage.addListener((msg) => {
+        if (
+          msg?.type === 'ANALYSIS_PROGRESS' &&
+          msg.requestId &&
+          msg.requestId === this.activeRequestId &&
+          msg.result &&
+          this.activeProgressCb
+        ) {
+          this.activeProgressCb(msg.result as AnalysisResult);
+        }
+        return false;
+      });
+    }
+  }
+
+  async analyze(
+    fen: string,
+    config: Partial<AppConfig>,
+    onProgress?: (partial: AnalysisResult) => void,
+  ): Promise<AnalysisResult> {
+    // Hủy Promise cũ cục bộ (StockfishRunner ở Offscreen sẽ tự dừng job trước đó ngay lập tức)
+    if (this.pendingCancel) {
+      this.pendingCancel();
+      this.pendingCancel = null;
+    }
+
+    const requestId = `nc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    this.activeRequestId = requestId;
+    this.activeProgressCb = onProgress ?? null;
 
     try {
-      return await this.analyzeViaServiceWorker(fen, config);
+      return await this.analyzeViaServiceWorker(fen, config, requestId);
     } catch (err) {
       if (err instanceof Error && err.message === 'Cancelled') {
         throw err;
       }
       // Dự phòng sang Iframe ẩn nếu Service Worker tạm ngưng hoặc mất kết nối
-      return await this.analyzeViaHiddenIframe(fen, config);
+      return await this.analyzeViaHiddenIframe(fen, config, requestId, onProgress);
+    } finally {
+      if (this.activeRequestId === requestId) {
+        this.activeRequestId = null;
+        this.activeProgressCb = null;
+      }
     }
   }
 
   stop(): void {
+    this.activeRequestId = null;
+    this.activeProgressCb = null;
     if (this.pendingCancel) {
       this.pendingCancel();
       this.pendingCancel = null;
@@ -42,6 +80,7 @@ export class EngineClient {
   private analyzeViaServiceWorker(
     fen: string,
     config: Partial<AppConfig>,
+    requestId: string,
   ): Promise<AnalysisResult> {
     return new Promise<AnalysisResult>((resolve, reject) => {
       let cancelled = false;
@@ -51,7 +90,7 @@ export class EngineClient {
       };
 
       chrome.runtime.sendMessage(
-        { type: 'ANALYZE_POSITION', fen, config },
+        { type: 'ANALYZE_POSITION', fen, config, requestId },
         (response) => {
           if (cancelled) return;
           this.pendingCancel = null;
@@ -90,9 +129,10 @@ export class EngineClient {
   private analyzeViaHiddenIframe(
     fen: string,
     config: Partial<AppConfig>,
+    reqId: string,
+    onProgress?: (partial: AnalysisResult) => void,
   ): Promise<AnalysisResult> {
     const frame = this.ensureFallbackIframe();
-    const reqId = `nc_${Math.random().toString(36).slice(2, 10)}`;
 
     return new Promise<AnalysisResult>((resolve, reject) => {
       let settled = false;
@@ -104,6 +144,13 @@ export class EngineClient {
           return;
         }
         if (ev.data?.id !== reqId) return;
+
+        if (ev.data?.type === 'OFFSCREEN_PROGRESS') {
+          if (!settled && ev.data.result && onProgress) {
+            onProgress(ev.data.result as AnalysisResult);
+          }
+          return;
+        }
 
         settled = true;
         window.removeEventListener('message', onMessage);
@@ -136,7 +183,7 @@ export class EngineClient {
         postJob();
       } else {
         frame.addEventListener('load', postJob, { once: true });
-        setTimeout(postJob, 300);
+        setTimeout(postJob, 250);
       }
 
       setTimeout(() => {
@@ -145,7 +192,7 @@ export class EngineClient {
           window.removeEventListener('message', onMessage);
           reject(new Error('Quá thời gian phản hồi từ động cơ dự phòng.'));
         }
-      }, (config.movetime ?? 1400) + 4500);
+      }, (config.movetime ?? 550) + 4500);
     });
   }
 }

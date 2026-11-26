@@ -5,15 +5,24 @@ import {
   computeSquareScreenCenter,
   inferBasicCastling,
   inferEnPassantSquare,
+  inferTurnFromPlacementDiff,
   matrixToPlacement,
 } from './types';
 
 const FILES = 'abcdefgh';
+const STARTING_PLACEMENT = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+const STARTING_FEN = `${STARTING_PLACEMENT} w KQkq - 0 1`;
 const BOARD_SELECTORS = ['wc-chess-board', 'chess-board', '#board-single', '.chessboard'];
 
 export class ChessComAdapter implements BoardAdapter {
   readonly platform = 'chess.com' as const;
   private lastPlacement: string | null = null;
+  private lastFen: string | null = null;
+
+  resetState(): void {
+    this.lastPlacement = null;
+    this.lastFen = null;
+  }
 
   findBoardElement(): HTMLElement | null {
     for (const sel of BOARD_SELECTORS) {
@@ -53,17 +62,38 @@ export class ChessComAdapter implements BoardAdapter {
     if (attr === 'black') return true;
     if (attr === 'white') return false;
 
-    const coords = boardEl.querySelectorAll<HTMLElement>('text, .coordinate-light, .coordinate-dark');
+    // Kiểm tra nhãn tọa độ gốc của Chess.com (tuyệt đối bỏ qua SVG overlay của NovaChess!)
+    const roots: Array<ParentNode> = [boardEl];
+    if (boardEl.shadowRoot) roots.push(boardEl.shadowRoot);
     const boardRect = boardEl.getBoundingClientRect();
-    for (const c of coords) {
-      const txt = (c.textContent ?? '').trim();
-      if (txt === '1' || txt === '8') {
-        const cr = c.getBoundingClientRect();
-        const relY = (cr.top + cr.height / 2 - boardRect.top) / boardRect.height;
-        if (txt === '1' && relY < 0.3) return true;
-        if (txt === '8' && relY > 0.7) return true;
+
+    for (const root of roots) {
+      const coords = root.querySelectorAll<HTMLElement>(
+        'svg.coordinates text, .coordinates text, .coordinate-light, .coordinate-dark',
+      );
+      for (const c of coords) {
+        if (c.closest('[data-novachess-overlay]')) continue;
+        const txt = (c.textContent ?? '').trim();
+        if (txt === '1' || txt === '8') {
+          const cr = c.getBoundingClientRect();
+          if (cr.width <= 0 || cr.height <= 0) continue;
+          const relY = (cr.top + cr.height / 2 - boardRect.top) / boardRect.height;
+          if (txt === '1' && relY < 0.25) return true;
+          if (txt === '8' && relY > 0.75) return true;
+          if (txt === '1' && relY > 0.75) return false;
+          if (txt === '8' && relY < 0.25) return false;
+        }
       }
     }
+
+    // Dự phòng khi người dùng tắt hiển thị tọa độ: kiểm tra màu đồng hồ phía dưới bàn cờ
+    if (document.querySelector('.clock-bottom.clock-black, #board-layout-player-bottom .clock-black')) {
+      return true;
+    }
+    if (document.querySelector('.clock-bottom.clock-white, #board-layout-player-bottom .clock-white')) {
+      return false;
+    }
+
     return false;
   }
 
@@ -132,21 +162,81 @@ export class ChessComAdapter implements BoardAdapter {
     const domPlacement = this.scrapePlacement(boardEl);
     if (!domPlacement) return null;
 
-    // Ưu tiên 1: Dựng lại chính xác từ biên bản nước đi bằng chess.js và đối chiếu với bàn cờ DOM
+    // Ưu tiên 0: Nếu bàn cờ không thay đổi vị trí quân (chỉ click chọn quân / đồng hồ chạy), trả về FEN cũ tức thì
+    if (domPlacement === this.lastPlacement && this.lastFen) {
+      return this.lastFen;
+    }
+
+    // Thế cờ xuất phát tiêu chuẩn -> luôn là lượt Trắng
+    if (domPlacement === STARTING_PLACEMENT && this.countMoveListPlies() === 0) {
+      this.lastPlacement = domPlacement;
+      this.lastFen = STARTING_FEN;
+      return STARTING_FEN;
+    }
+
+    // Ưu tiên 1: Thử khớp nhanh 1 nước đi hợp lệ từ FEN ngay trước đó (~0.3 ms, chính xác tuyệt đối lượt đi)
+    const steppedFen = this.trySingleMoveFromLastFen(domPlacement);
+    if (steppedFen) {
+      this.lastPlacement = domPlacement;
+      this.lastFen = steppedFen;
+      return steppedFen;
+    }
+
+    // Ưu tiên 2: Dựng lại chính xác từ biên bản nước đi bằng chess.js (lấy khớp cuối cùng tránh lặp thế cờ)
     const replayedFen = this.tryReplayFromMoveList(domPlacement);
     if (replayedFen && validateChessFen(replayedFen)) {
       this.lastPlacement = domPlacement;
+      this.lastFen = replayedFen;
       return replayedFen;
     }
 
-    // Ưu tiên 2: Dựng trực tiếp từ ma trận bàn cờ (hỗ trợ Puzzle, ván cờ chấp, Custom FEN)
-    const turn = this.detectActiveTurn(boardEl);
+    // Ưu tiên 3: Suy luận lượt đi bằng hiệu ma trận quân cờ trước/sau, sau đó mới dùng đồng hồ / biên bản / highlight
+    const diffTurn = inferTurnFromPlacementDiff(this.lastPlacement, domPlacement);
+    const turn = diffTurn ?? this.detectActiveTurn(boardEl);
     const castling = inferBasicCastling(domPlacement);
     const ep = inferEnPassantSquare(this.lastPlacement, domPlacement, turn);
-    this.lastPlacement = domPlacement;
 
     const candidateFen = `${domPlacement} ${turn} ${castling} ${ep} 0 1`;
-    return validateChessFen(candidateFen) ? candidateFen : null;
+    if (validateChessFen(candidateFen)) {
+      this.lastPlacement = domPlacement;
+      this.lastFen = candidateFen;
+      return candidateFen;
+    }
+    return null;
+  }
+
+  private trySingleMoveFromLastFen(targetPlacement: string): string | null {
+    if (!this.lastFen) return null;
+    try {
+      const chess = new Chess(this.lastFen);
+      const moves = chess.moves({ verbose: true });
+      for (const mv of moves) {
+        chess.move(mv);
+        const fen = chess.fen();
+        if (fen.split(' ')[0] === targetPlacement) {
+          return fen;
+        }
+        chess.undo();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private countMoveListPlies(): number {
+    const listSelectors = [
+      'wc-simple-move-list .main-line-ply',
+      'wc-move-list .node',
+      '.vertical-move-list .node',
+      'vertical-move-list .node',
+      '.move-list .node',
+    ];
+    for (const sel of listSelectors) {
+      const nodes = document.querySelectorAll<HTMLElement>(sel);
+      if (nodes.length > 0) return nodes.length;
+    }
+    return 0;
   }
 
   private tryReplayFromMoveList(targetPlacement: string): string | null {
@@ -163,6 +253,7 @@ export class ChessComAdapter implements BoardAdapter {
       if (nodes.length === 0) continue;
 
       const chess = new Chess();
+      let lastMatchedFen: string | null = null;
       for (const node of nodes) {
         const san = this.extractSanFromNode(node);
         if (!san) continue;
@@ -172,16 +263,27 @@ export class ChessComAdapter implements BoardAdapter {
           break;
         }
         if (chess.fen().split(' ')[0] === targetPlacement) {
-          return chess.fen();
+          lastMatchedFen = chess.fen();
         }
       }
+      if (lastMatchedFen) return lastMatchedFen;
     }
     return null;
   }
 
   private extractSanFromNode(node: HTMLElement): string | null {
-    // Chess.com đôi khi dùng icon figurine (<span data-figurine="N">) thay vì chữ N
-    const figurine = node.querySelector<HTMLElement>('[data-figurine]')?.getAttribute('data-figurine') ?? '';
+    // Chess.com dùng <span data-figurine="N"> hoặc <span class="icon-font-chess knight-white">
+    let figurine =
+      node.querySelector<HTMLElement>('[data-figurine]')?.getAttribute('data-figurine') ?? '';
+    if (!figurine) {
+      const iconEl = node.querySelector<HTMLElement>('.icon-font-chess');
+      const iconCls = (iconEl?.className ?? '').toLowerCase();
+      if (iconCls.includes('knight')) figurine = 'N';
+      else if (iconCls.includes('bishop')) figurine = 'B';
+      else if (iconCls.includes('rook')) figurine = 'R';
+      else if (iconCls.includes('queen')) figurine = 'Q';
+      else if (iconCls.includes('king')) figurine = 'K';
+    }
     let raw = (node.textContent ?? '').trim().replace(/\s+/g, '');
     if (!raw || /^\d+\.?$/.test(raw)) return null;
     if (figurine && !/^[KQRBN]/.test(raw) && !raw.startsWith('O-O')) {
@@ -281,23 +383,10 @@ export class ChessComAdapter implements BoardAdapter {
   }
 
   private detectActiveTurn(boardEl: HTMLElement): 'w' | 'b' {
-    // Kiểm tra quân vừa đặt xuống ô highlight
-    const highlights = Array.from(boardEl.querySelectorAll<HTMLElement>('.highlight'));
-    for (let i = highlights.length - 1; i >= 0; i--) {
-      const cls = highlights[i].className || '';
-      const m = cls.match(/square-0?([1-8])0?([1-8])/);
-      if (!m) continue;
-      const sq = `${FILES[parseInt(m[1], 10) - 1]}${m[2]}`;
-      const pieceEl = this.findPieceElementAt(boardEl, sq);
-      if (pieceEl) {
-        const sym = this.parsePieceSymbol(pieceEl);
-        if (sym) {
-          return sym === sym.toUpperCase() ? 'b' : 'w';
-        }
-      }
-    }
+    // 1. Ưu tiên đồng hồ đang chạy (không bị ảnh hưởng khi người chơi click chọn quân / vẽ mũi tên)
+    if (document.querySelector('.clock-white.clock-player-turn')) return 'w';
+    if (document.querySelector('.clock-black.clock-player-turn')) return 'b';
 
-    // Kiểm tra đồng hồ bên đang chạy
     const flipped = this.isFlipped(boardEl);
     if (document.querySelector('.clock-bottom.clock-player-turn')) {
       return flipped ? 'b' : 'w';
@@ -305,6 +394,39 @@ export class ChessComAdapter implements BoardAdapter {
     if (document.querySelector('.clock-top.clock-player-turn')) {
       return flipped ? 'w' : 'b';
     }
+
+    // 2. Dựa trên tính chẵn/lẻ số nửa nước đi (ply) trong biên bản
+    const plyCount = this.countMoveListPlies();
+    if (plyCount > 0) {
+      return plyCount % 2 === 0 ? 'w' : 'b';
+    }
+
+    // 3. Dự phòng cuối: Kiểm tra 2 ô highlight nước đi cuối cùng (bỏ qua khi chỉ có 1 ô chọn quân)
+    const roots: Array<ParentNode> = [boardEl];
+    if (boardEl.shadowRoot) roots.push(boardEl.shadowRoot);
+    const highlights: HTMLElement[] = [];
+    for (const root of roots) {
+      root.querySelectorAll<HTMLElement>('.highlight').forEach((h) => {
+        if (!h.closest('[data-novachess-overlay]')) highlights.push(h);
+      });
+    }
+
+    if (highlights.length === 2) {
+      for (let i = highlights.length - 1; i >= 0; i--) {
+        const cls = highlights[i].className || '';
+        const m = cls.match(/square-0?([1-8])0?([1-8])/);
+        if (!m) continue;
+        const sq = `${FILES[parseInt(m[1], 10) - 1]}${m[2]}`;
+        const pieceEl = this.findPieceElementAt(boardEl, sq);
+        if (pieceEl) {
+          const sym = this.parsePieceSymbol(pieceEl);
+          if (sym) {
+            return sym === sym.toUpperCase() ? 'b' : 'w';
+          }
+        }
+      }
+    }
+
     return 'w';
   }
 }

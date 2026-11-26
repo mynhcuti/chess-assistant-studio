@@ -6,6 +6,7 @@ export interface BoardAdapter {
   isFlipped(boardEl: HTMLElement): boolean;
   getUserColor(boardEl: HTMLElement): 'w' | 'b';
   readFen(boardEl: HTMLElement): string | null;
+  resetState?(): void;
   getSquareCenter(boardEl: HTMLElement, square: string): { x: number; y: number } | null;
   findPieceElementAt(boardEl: HTMLElement, square: string): HTMLElement | null;
   selectPromotionPiece(promoChar: string, color: 'w' | 'b'): Promise<boolean>;
@@ -130,4 +131,59 @@ export function inferEnPassantSquare(
     return '-';
   }
   return '-';
+}
+
+/**
+ * Xác định chính xác bên vừa đi dựa trên so sánh ma trận quân cờ trước và sau.
+ * Nếu chỉ có quân Trắng xuất hiện ở ô mới -> Trắng vừa đi -> lượt kế tiếp là Đen ('b').
+ * Nếu chỉ có quân Đen xuất hiện ở ô mới -> Đen vừa đi -> lượt kế tiếp là Trắng ('w').
+ */
+export function inferTurnFromPlacementDiff(
+  prevPlacement: string | null,
+  currPlacement: string,
+): 'w' | 'b' | null {
+  if (!prevPlacement || prevPlacement === currPlacement) return null;
+
+  const expand = (placement: string): Array<string | null> | null => {
+    const rows = placement.split('/');
+    if (rows.length !== 8) return null;
+    const flat: Array<string | null> = [];
+    for (const row of rows) {
+      for (const ch of row) {
+        if (ch >= '1' && ch <= '8') {
+          for (let i = 0; i < Number(ch); i++) flat.push(null);
+        } else {
+          flat.push(ch);
+        }
+      }
+    }
+    return flat.length === 64 ? flat : null;
+  };
+
+  const prev = expand(prevPlacement);
+  const curr = expand(currPlacement);
+  if (!prev || !curr) return null;
+
+  let whiteAppeared = 0;
+  let blackAppeared = 0;
+  let totalChanged = 0;
+
+  for (let i = 0; i < 64; i++) {
+    if (prev[i] === curr[i]) continue;
+    totalChanged++;
+    const nextPiece = curr[i];
+    if (!nextPiece) continue;
+    if (nextPiece >= 'A' && nextPiece <= 'Z') {
+      whiteAppeared++;
+    } else if (nextPiece >= 'a' && nextPiece <= 'z') {
+      blackAppeared++;
+    }
+  }
+
+  // Một nước đi hợp lệ thay đổi tối đa 4 ô (nhập thành: 4 ô; bắt tốt qua đường: 3 ô; nước thường: 2 ô)
+  if (totalChanged < 2 || totalChanged > 4) return null;
+
+  if (whiteAppeared > 0 && blackAppeared === 0) return 'b';
+  if (blackAppeared > 0 && whiteAppeared === 0) return 'w';
+  return null;
 }

@@ -58,11 +58,12 @@ export class BoardObserver {
       } else if (this.boardEl) {
         this.checkBoard(false);
       }
-    }, 650);
+    }, 350);
   }
 
   forceCheck(): void {
     this.lastFen = null;
+    this.adapter.resetState?.();
     this.checkBoard(true);
   }
 
@@ -80,13 +81,34 @@ export class BoardObserver {
     }
   }
 
+  private isOwnOverlayMutation(mutation: MutationRecord): boolean {
+    const target = mutation.target;
+    if (target instanceof Element && target.closest('[data-novachess-overlay]')) {
+      return true;
+    }
+    if (mutation.type === 'childList') {
+      const nodes = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
+      if (
+        nodes.length > 0 &&
+        nodes.every((n) => n instanceof Element && Boolean(n.closest('[data-novachess-overlay]')))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private attachToBoard(board: HTMLElement): void {
     this.boardEl = board;
     this.mutationObserver?.disconnect();
 
-    this.mutationObserver = new MutationObserver(() => {
+    this.mutationObserver = new MutationObserver((mutations) => {
+      // Bỏ qua mọi thay đổi DOM do chính SVG mũi tên & Eval Bar của NovaChess tạo ra
+      if (mutations.every((m) => this.isOwnOverlayMutation(m))) {
+        return;
+      }
       if (this.debounceTimer) clearTimeout(this.debounceTimer);
-      this.debounceTimer = setTimeout(() => this.checkBoard(false), 75);
+      this.debounceTimer = setTimeout(() => this.checkBoard(false), 20);
     });
 
     const obsOptions: MutationObserverInit = {
@@ -105,7 +127,7 @@ export class BoardObserver {
       // Fallback relies on interval poll
     }
 
-    setTimeout(() => this.checkBoard(true), 120);
+    setTimeout(() => this.checkBoard(true), 40);
   }
 
   private checkBoard(force: boolean): void {

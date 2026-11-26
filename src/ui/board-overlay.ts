@@ -35,6 +35,7 @@ export class BoardOverlay {
     }
 
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.dataset.novachessOverlay = 'true';
     svg.setAttribute('viewBox', '0 0 800 800');
     svg.setAttribute('preserveAspectRatio', 'none');
     svg.style.cssText =
@@ -43,6 +44,7 @@ export class BoardOverlay {
     this.svgEl = svg;
 
     const evalBar = document.createElement('div');
+    evalBar.dataset.novachessOverlay = 'true';
     evalBar.style.cssText = [
       'position:absolute',
       'left:-16px',

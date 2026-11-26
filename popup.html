@@ -69,9 +69,9 @@
           <div class="field">
             <div class="label-inline">
               <label class="label" for="depth">Độ sâu (Depth)</label>
-              <output id="depthVal" class="value-pill">16</output>
+              <output id="depthVal" class="value-pill">14</output>
             </div>
-            <input id="depth" type="range" min="8" max="24" value="16" class="range">
+            <input id="depth" type="range" min="8" max="24" value="14" class="range">
           </div>
 
           <div class="field">
@@ -81,6 +81,16 @@
             </div>
             <input id="skillLevel" type="range" min="0" max="20" value="20" class="range">
           </div>
+        </div>
+
+        <div class="field">
+          <label class="label" for="movetime">Tốc độ phản hồi mỗi nước</label>
+          <select id="movetime" class="control">
+            <option value="250">Siêu nhanh — 0.25s (Bullet / Blitz)</option>
+            <option value="550" selected>Nhanh — 0.55s (Khuyên dùng)</option>
+            <option value="1000">Cân bằng — 1.0s (Rapid)</option>
+            <option value="1800">Phân tích sâu — 1.8s (Classical)</option>
+          </select>
         </div>
 
         <div class="slider-grid">

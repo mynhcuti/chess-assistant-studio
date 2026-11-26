@@ -214,6 +214,13 @@ async function initPopup(): Promise<void> {
   skillInput.value = String(cfg.skillLevel);
   skillVal.value = String(cfg.skillLevel);
 
+  const movetimeSelect = byId<HTMLSelectElement>('movetime');
+  const movetimeChoices = [250, 550, 1000, 1800];
+  const closestMovetime = movetimeChoices.reduce((prev, curr) =>
+    Math.abs(curr - cfg.movetime) < Math.abs(prev - cfg.movetime) ? curr : prev,
+  );
+  movetimeSelect.value = String(closestMovetime);
+
   byId<HTMLSelectElement>('multiPv').value = String(cfg.multiPv);
   byId<HTMLSelectElement>('theme').value = cfg.theme;
 
@@ -280,6 +287,7 @@ async function initPopup(): Promise<void> {
       thinkingStyle: styleSelect.value as ThinkingStyle,
       depth: parseInt(depthInput.value, 10),
       skillLevel: parseInt(skillInput.value, 10),
+      movetime: parseInt(movetimeSelect.value, 10),
       multiPv: parseInt(byId<HTMLSelectElement>('multiPv').value, 10),
       theme: byId<HTMLSelectElement>('theme').value as ThemeId,
       showHud: byId<HTMLInputElement>('showHud').checked,

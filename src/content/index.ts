@@ -45,16 +45,36 @@ async function bootNovaChess(): Promise<void> {
     }
 
     const jobId = ++currentJobId;
-    hud.setStatus('Đang phân tích nước đi...');
+    const detectedColorBefore = adapter.getUserColor(boardEl);
+    hud.setDetectedUserColor(detectedColorBefore);
 
-    try {
-      const result = await engine.analyze(fen, config);
+    const fenTurn = (fen.trim().split(/\s+/)[1] as 'w' | 'b') || 'w';
+    const isMyTurnNow = fenTurn === hud.getEffectiveUserColor();
+
+    // Xóa ngay mũi tên cũ khi sang lượt đối phương để không gây nhầm lẫn
+    if (!isMyTurnNow) {
+      overlay.clearArrows();
+      hud.setStatus('Đang chờ đối phương...');
+    } else {
+      hud.setStatus('Đang phân tích nước đi...');
+    }
+
+    // Lượt đối phương chỉ cần quét siêu nhẹ (~40 ms) để cập nhật Eval Bar & giữ Stockfish luôn rảnh cho lượt bạn
+    const effectiveConfig: AppConfig = isMyTurnNow
+      ? config
+      : {
+          ...config,
+          depth: Math.min(10, config.depth),
+          movetime: 160,
+          multiPv: 1,
+        };
+
+    const renderSnapshot = (result: AnalysisResult, isPartial: boolean) => {
       if (jobId !== currentJobId || !config.enabled) return;
-
       lastResult = result;
       const flipped = adapter.isFlipped(boardEl);
       const detectedUserColor = adapter.getUserColor(boardEl);
-      hud.presentAnalysis(result, detectedUserColor);
+      hud.presentAnalysis(result, detectedUserColor, isPartial);
 
       const effectiveSide = hud.getEffectiveUserColor();
       const isMyTurn = result.turn === effectiveSide;
@@ -62,8 +82,28 @@ async function bootNovaChess(): Promise<void> {
         isMyTurn && (config.operationMode !== 'coach' || hud.isCoachHintRevealed());
 
       overlay.render(result, config, flipped, allowArrows);
+    };
 
-      if (isMyTurn && config.operationMode === 'auto' && !autoMoveInProgress) {
+    try {
+      const result = await engine.analyze(
+        fen,
+        effectiveConfig,
+        isMyTurnNow ? (partial) => renderSnapshot(partial, true) : undefined,
+      );
+      if (jobId !== currentJobId || !config.enabled) return;
+
+      renderSnapshot(result, false);
+
+      const effectiveSide = hud.getEffectiveUserColor();
+      const isMyTurn = result.turn === effectiveSide;
+      const latestFen = observer.getCurrentFen();
+
+      if (
+        isMyTurn &&
+        config.operationMode === 'auto' &&
+        !autoMoveInProgress &&
+        (!latestFen || latestFen.split(' ')[0] === result.fen.split(' ')[0])
+      ) {
         autoMoveInProgress = true;
         try {
           await executeHumanMove({
@@ -122,6 +162,7 @@ async function bootNovaChess(): Promise<void> {
   subscribeConfig((nextCfg) => {
     const prevVariant = config.engineVariant;
     const prevDepth = config.depth;
+    const prevMovetime = config.movetime;
     const prevStyle = config.thinkingStyle;
     const prevMultiPv = config.multiPv;
     const prevEnabled = config.enabled;
@@ -139,6 +180,7 @@ async function bootNovaChess(): Promise<void> {
       !prevEnabled ||
       prevVariant !== config.engineVariant ||
       prevDepth !== config.depth ||
+      prevMovetime !== config.movetime ||
       prevStyle !== config.thinkingStyle ||
       prevMultiPv !== config.multiPv
     ) {

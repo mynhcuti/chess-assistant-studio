@@ -28,8 +28,22 @@ chrome.runtime?.onMessage?.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === 'OFFSCREEN_ANALYZE') {
+    const onProgress =
+      typeof msg.tabId === 'number' && msg.requestId
+        ? (partial: unknown) => {
+            chrome.runtime
+              .sendMessage({
+                target: 'novachess_sw_progress',
+                tabId: msg.tabId,
+                requestId: msg.requestId,
+                result: partial,
+              })
+              .catch(() => {});
+          }
+        : undefined;
+
     runner
-      .analyze(msg.fen, msg.config)
+      .analyze(msg.fen, msg.config, onProgress)
       .then((result) => sendResponse({ success: true, result }))
       .catch((err: Error) => sendResponse({ success: false, error: err.message }));
     return true;
@@ -50,15 +64,21 @@ window.addEventListener('message', async (ev: MessageEvent) => {
   if (data?.target !== 'novachess_offscreen') return;
 
   if (data.type === 'OFFSCREEN_ANALYZE') {
+    const sourceWin = ev.source as WindowProxy | null;
     try {
-      const result = await runner.analyze(data.fen, data.config);
-      (ev.source as WindowProxy | null)?.postMessage(
+      const result = await runner.analyze(data.fen, data.config, (partial) => {
+        sourceWin?.postMessage(
+          { target: 'novachess_content', type: 'OFFSCREEN_PROGRESS', id: data.id, result: partial },
+          '*',
+        );
+      });
+      sourceWin?.postMessage(
         { target: 'novachess_content', id: data.id, success: true, result },
         '*',
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      (ev.source as WindowProxy | null)?.postMessage(
+      sourceWin?.postMessage(
         { target: 'novachess_content', id: data.id, success: false, error: message },
         '*',
       );

@@ -639,6 +639,10 @@ export class HudWidget {
     return this.sideOverride ?? this.userColor;
   }
 
+  setDetectedUserColor(color: 'w' | 'b'): void {
+    this.userColor = color;
+  }
+
   isCoachHintRevealed(): boolean {
     return this.coachHintRevealed;
   }
@@ -683,25 +687,34 @@ export class HudWidget {
     this.renderBody();
   }
 
-  presentAnalysis(result: AnalysisResult, detectedUserColor: 'w' | 'b'): void {
+  presentAnalysis(
+    result: AnalysisResult,
+    detectedUserColor: 'w' | 'b',
+    isPartial = false,
+  ): void {
     this.userColor = detectedUserColor;
     const effectiveSide = this.getEffectiveUserColor();
     const isMyTurn = result.turn === effectiveSide;
+    const isNewPosition = this.lastResult?.fen !== result.fen;
 
     // Tính toán sụt giảm điểm để cảnh báo Nước đi sai lầm (Blunder) khi tới lượt mình hoặc vừa đi xong
     const currentSideEval = effectiveSide === 'w' ? result.whiteEval : -result.whiteEval;
-    if (!isMyTurn) {
-      // Mình vừa thực hiện nước đi xong -> so sánh với đánh giá trước đó
-      if (
-        this.lastUserEval !== null &&
-        Math.abs(this.lastUserEval) < 50 &&
-        Math.abs(currentSideEval) < 50
-      ) {
-        const drop = this.lastUserEval - currentSideEval;
-        this.blunderDelta = drop >= 1.4 ? Math.round(drop * 100) / 100 : null;
+    if (!isPartial) {
+      if (!isMyTurn) {
+        // Mình vừa thực hiện nước đi xong -> so sánh với đánh giá trước đó
+        if (
+          this.lastUserEval !== null &&
+          Math.abs(this.lastUserEval) < 50 &&
+          Math.abs(currentSideEval) < 50
+        ) {
+          const drop = this.lastUserEval - currentSideEval;
+          this.blunderDelta = drop >= 1.4 ? Math.round(drop * 100) / 100 : null;
+        }
+      } else {
+        this.lastUserEval = currentSideEval;
       }
-    } else {
-      this.lastUserEval = currentSideEval;
+    }
+    if (isMyTurn && isNewPosition) {
       this.coachHintRevealed = false;
     }
 
@@ -718,7 +731,9 @@ export class HudWidget {
 
     this.setStatus(
       isMyTurn
-        ? `Độ sâu d${result.depthReached} · Tới lượt bạn`
+        ? isPartial
+          ? `Độ sâu d${result.depthReached} · Đang tính sâu thêm...`
+          : `Độ sâu d${result.depthReached} · Tới lượt bạn`
         : `Độ sâu d${result.depthReached} · Lượt đối phương`,
     );
     this.renderBody();
