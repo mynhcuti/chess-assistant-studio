@@ -1,4 +1,4 @@
-import type { AnalysisResult, AppConfig, ThemeId } from '../core/types';
+import type { AnalysisResult, AppConfig, GameReviewReport, MoveReview, ThemeId } from '../core/types';
 import { THINKING_STYLES, updateConfig } from '../core/storage';
 import {
   analyzeMoveTactics,
@@ -7,6 +7,7 @@ import {
 } from '../core/chess-analyzer';
 import { TACTICAL_HANDBOOK, detectOpening } from '../core/openings';
 import { requestCoachExplanation } from '../core/llm-coach';
+import { ReviewModal } from './review-modal';
 
 const HUD_STYLES = `
 :host {
@@ -455,6 +456,7 @@ export class HudWidget {
   private shadow: ShadowRoot;
   private panelEl!: HTMLDivElement;
   private pillEl!: HTMLDivElement;
+  private reviewModal!: ReviewModal;
 
   private activeTab: 'analysis' | 'styles' | 'handbook' = 'analysis';
   private minimized = false;
@@ -470,17 +472,23 @@ export class HudWidget {
   private readonly onReanalyze: () => void;
   private readonly onPlayMove: (uci: string) => void;
   private readonly onRevealHintChange: (revealed: boolean) => void;
+  private readonly onRequestGameReview?: () => void;
+  private readonly onReviewSelectMove?: (move: MoveReview) => void;
 
   constructor(params: {
     config: AppConfig;
     onReanalyze: () => void;
     onPlayMove: (uci: string) => void;
     onRevealHintChange: (revealed: boolean) => void;
+    onRequestGameReview?: () => void;
+    onReviewSelectMove?: (move: MoveReview) => void;
   }) {
     this.config = params.config;
     this.onReanalyze = params.onReanalyze;
     this.onPlayMove = params.onPlayMove;
     this.onRevealHintChange = params.onRevealHintChange;
+    this.onRequestGameReview = params.onRequestGameReview;
+    this.onReviewSelectMove = params.onReviewSelectMove;
 
     document.getElementById('novachess-shadow-host')?.remove();
     this.hostEl = document.createElement('div');
@@ -489,6 +497,7 @@ export class HudWidget {
 
     this.shadow = this.hostEl.attachShadow({ mode: 'open' });
     this.mountDom();
+    this.reviewModal = new ReviewModal(this.panelEl);
     this.applyVisibility();
   }
 
@@ -508,6 +517,7 @@ export class HudWidget {
           </div>
         </div>
         <div class="nc-win-actions">
+          <button class="nc-icon-btn" data-nc-game-review title="Đánh giá ván cờ (Game Review)">📊</button>
           <button class="nc-icon-btn" data-nc-refresh title="Quét lại bàn cờ">↻</button>
           <button class="nc-icon-btn" data-nc-minimize title="Thu gọn thành nhãn nổi">–</button>
           <button class="nc-icon-btn" data-nc-close title="Ẩn bảng (Alt+H để bật lại)">✕</button>
@@ -555,6 +565,10 @@ export class HudWidget {
   }
 
   private bindEvents(): void {
+    this.panelEl.querySelector('[data-nc-game-review]')?.addEventListener('click', () => {
+      this.onRequestGameReview?.();
+    });
+
     this.panelEl.querySelector('[data-nc-refresh]')?.addEventListener('click', () => {
       this.setStatus('Đang quét lại bàn cờ...');
       this.onReanalyze();
@@ -641,6 +655,23 @@ export class HudWidget {
 
   setDetectedUserColor(color: 'w' | 'b'): void {
     this.userColor = color;
+  }
+
+  showGameReview(report: GameReviewReport): void {
+    this.minimized = false;
+    this.applyVisibility();
+    this.reviewModal.show({
+      report,
+      userColor: this.getEffectiveUserColor(),
+      onSelectMove: (m) => this.onReviewSelectMove?.(m),
+      onClose: () => {
+        this.onReanalyze();
+      },
+    });
+  }
+
+  isReviewModalOpen(): boolean {
+    return Boolean(this.panelEl.querySelector('.nc-review-modal-wrap'));
   }
 
   isCoachHintRevealed(): boolean {

@@ -10,6 +10,7 @@ export interface BoardAdapter {
   getSquareCenter(boardEl: HTMLElement, square: string): { x: number; y: number } | null;
   findPieceElementAt(boardEl: HTMLElement, square: string): HTMLElement | null;
   selectPromotionPiece(promoChar: string, color: 'w' | 'b'): Promise<boolean>;
+  scrapeMoveHistory?(): string[];
 }
 
 const FILES = 'abcdefgh';

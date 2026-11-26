@@ -2,10 +2,11 @@ import { BoardObserver, createPlatformAdapter } from '../adapters/board-observer
 import { EngineClient } from '../engine/engine-client';
 import { getConfig, subscribeConfig, updateConfig } from '../core/storage';
 import { clearCoachCache } from '../core/llm-coach';
-import type { AnalysisResult, AppConfig } from '../core/types';
+import type { AnalysisResult, AppConfig, MoveReview } from '../core/types';
 import { BoardOverlay } from '../ui/board-overlay';
 import { HudWidget } from '../ui/hud-widget';
 import { executeHumanMove } from '../ui/human-mover';
+import { GameReviewEngine } from '../core/game-review-engine';
 
 async function bootNovaChess(): Promise<void> {
   // Tránh khởi tạo trùng lặp nếu script được nạp nhiều lần
@@ -21,6 +22,8 @@ async function bootNovaChess(): Promise<void> {
   let currentJobId = 0;
   let lastResult: AnalysisResult | null = null;
   let autoMoveInProgress = false;
+  let isReviewingGame = false;
+  const reviewEngine = new GameReviewEngine(engine);
 
   const triggerAnalysis = async (forcedFen?: string) => {
     const boardEl = observer.getBoardElement();
@@ -143,6 +146,32 @@ async function bootNovaChess(): Promise<void> {
     onRevealHintChange: (revealed: boolean) => {
       overlay.refreshWithConfig(config, revealed);
     },
+    onRequestGameReview: async () => {
+      const history = adapter.scrapeMoveHistory ? adapter.scrapeMoveHistory() : [];
+      if (history.length === 0) {
+        hud.setStatus('Chưa có nước đi nào để đánh giá.');
+        return;
+      }
+      isReviewingGame = true;
+      hud.setStatus('Đang đánh giá toàn bộ ván đấu...');
+      try {
+        const report = await reviewEngine.analyzeGame({
+          sanMoves: history,
+          config,
+          onProgress: (p) => {
+            hud.setStatus(`Đang review: ${p.percent}% (${p.currentSan})`);
+          },
+        });
+        hud.showGameReview(report);
+      } catch (err) {
+        isReviewingGame = false;
+        hud.setStatus(err instanceof Error ? err.message : 'Lỗi khi review ván');
+      }
+    },
+    onReviewSelectMove: (move: MoveReview) => {
+      const flipped = adapter.isFlipped(observer.getBoardElement() || document.body);
+      overlay.renderSingleMoveReview(move, flipped);
+    },
   });
 
   hud.setPlatformLabel(adapter.platform);
@@ -150,9 +179,15 @@ async function bootNovaChess(): Promise<void> {
   observer.onPositionChange(({ fen, boardEl, isNewGame }) => {
     overlay.attach(boardEl);
     if (isNewGame) {
+      isReviewingGame = false;
+      reviewEngine.cancel();
       clearCoachCache();
       hud.resetForNewGame();
     }
+    if (isReviewingGame && hud.isReviewModalOpen()) {
+      return;
+    }
+    isReviewingGame = false;
     triggerAnalysis(fen);
   });
 

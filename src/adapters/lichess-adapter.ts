@@ -205,6 +205,20 @@ export class LichessAdapter implements BoardAdapter {
     return lastMatchedFen;
   }
 
+  scrapeMoveHistory(): string[] {
+    const moveNodes = Array.from(
+      document.querySelectorAll<HTMLElement>('l4x kwdb, rm6 kwdb, .tview2 move:not(.empty)'),
+    );
+    const moves: string[] = [];
+    for (const node of moveNodes) {
+      const raw = (node.textContent ?? '').trim().split(/\s+/)[0];
+      if (!raw || /^\d+\./.test(raw)) continue;
+      const clean = raw.replace(/[?!+#]+$/, (m) => (m.includes('#') ? '#' : m.includes('+') ? '+' : ''));
+      if (clean) moves.push(clean);
+    }
+    return moves;
+  }
+
   private scrapePlacement(boardEl: HTMLElement): string | null {
     const boardRect = boardEl.getBoundingClientRect();
     if (boardRect.width < 100 || boardRect.height < 100) return null;

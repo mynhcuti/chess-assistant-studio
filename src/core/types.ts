@@ -106,3 +106,54 @@ export interface OpeningInfo {
   viName: string;
   plan: string;
 }
+
+export type MoveClassification =
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'excellent'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder'
+  | 'missed_win'
+  | 'book';
+
+export interface MoveReview {
+  ply: number;
+  moveNumber: number;
+  turn: 'w' | 'b';
+  san: string;
+  uci: string;
+  fenBefore: string;
+  fenAfter: string;
+  bestMoveSan: string;
+  bestMoveUci: string;
+  evalBefore: number;
+  evalAfter: number;
+  mateBefore: number | null;
+  mateAfter: number | null;
+  winChanceBefore: number;
+  winChanceAfter: number;
+  classification: MoveClassification;
+  explanation: string;
+  isSacrifice?: boolean;
+}
+
+export interface PlayerReviewStats {
+  accuracy: number;
+  estimatedElo: number;
+  classifications: Record<MoveClassification, number>;
+}
+
+export interface GameReviewReport {
+  id: string;
+  date: string;
+  opening: OpeningInfo | null;
+  totalPlies: number;
+  white: PlayerReviewStats;
+  black: PlayerReviewStats;
+  moves: MoveReview[];
+  evalTimeline: Array<{ ply: number; whiteEval: number; whiteMateIn: number | null }>;
+  aiSummary?: string;
+}

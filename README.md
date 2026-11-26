@@ -7,6 +7,11 @@ Tiện ích mở rộng trình duyệt (Chrome Extension **Manifest V3**) phân 
 ## Tính năng nổi bật
 
 - **Đa nền tảng tự động**: Hỗ trợ đồng thời **Chess.com** và **Lichess.org** (ván đấu trực tiếp, đánh với máy, giải thế cờ Puzzle và phân tích ván đấu).
+- **Đánh giá ván đấu sau trận (Game Review & Accuracy %)**:
+  - Phân loại chất lượng từng nước đi chuẩn Chess.com: **Thiên tài (!!) · Xuất sắc (!) · Tối ưu nhất (★) · Rất tốt (✓) · Tốt (•) · Sách lý thuyết (📖) · Kém chính xác (?!) · Sai lầm (?) · Bỏ lỡ thắng (–+) · Sai lầm nghiêm trọng (??)**.
+  - Tính điểm độ chính xác % (**CAPS Accuracy**) và ước lượng Elo biểu diễn của 2 bên.
+  - Đồ thị diễn biến thế trận **Eval Timeline Chart** trực quan.
+  - Trình duyệt xem lại từng nước: bấm vào nước đi để chuyển nhanh đến thế cờ đó, vẽ mũi tên nước đã đi kèm mũi tên nét đứt chỉ nước đi tối ưu của máy.
 - **Động cơ Stockfish 19.0.1 mới nhất (2 phiên bản chuyển đổi trực tiếp)**:
   - **Stockfish 19 Full WASM (Mặc định):** Mạng nơ-ron **BigNet (`nn-1a298aa575a0.nnue`)**, sức cờ ~3640+ ELO.
   - **Stockfish 19 Lite WASM:** Mạng nơ-ron **SmallNet (`nn-61e7af4bb97d.nnue`)**, siêu nhẹ ~1.85 MB, khởi động tức thì.

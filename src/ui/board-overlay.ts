@@ -1,5 +1,6 @@
-import type { AnalysisResult, AppConfig, PVLine } from '../core/types';
+import type { AnalysisResult, AppConfig, MoveReview, PVLine } from '../core/types';
 import { formatEvalDisplay } from '../core/chess-analyzer';
+import { CLASSIFICATION_META } from '../core/move-classifier';
 
 const FILES = 'abcdefgh';
 
@@ -148,6 +149,42 @@ export class BoardOverlay {
 
   clearArrows(): void {
     if (this.svgEl) this.svgEl.innerHTML = '';
+  }
+
+  renderSingleMoveReview(move: MoveReview, flipped: boolean): void {
+    if (!this.svgEl) return;
+    const meta = CLASSIFICATION_META[move.classification];
+    const parts: string[] = [
+      `<defs>
+        <filter id="nc-arrow-shadow" x="-25%" y="-25%" width="150%" height="150%">
+          <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.5"/>
+        </filter>
+      </defs>`,
+    ];
+
+    // Nếu nước đi khác nước tốt nhất: vẽ mũi tên nước tốt nhất nét đứt màu xanh lá
+    if (move.uci !== move.bestMoveUci && move.bestMoveUci.length >= 4) {
+      const bestSvg = this.buildArrowMarkup(move.bestMoveUci, flipped, {
+        color: '#2ea06b',
+        strokeWidth: 8,
+        opacity: 0.72,
+        dashed: true,
+        isPrimary: false,
+      });
+      if (bestSvg) parts.push(bestSvg);
+    }
+
+    // Vẽ mũi tên nước người chơi đã đi với màu và biểu tượng phân loại (!!, ?, ??, v.v.)
+    const playerSvg = this.buildArrowMarkup(move.uci, flipped, {
+      color: meta.color,
+      strokeWidth: 14,
+      opacity: 0.92,
+      rankBadge: meta.symbol,
+      isPrimary: true,
+    });
+    if (playerSvg) parts.push(playerSvg);
+
+    this.svgEl.innerHTML = parts.join('\n');
   }
 
   hideAll(): void {

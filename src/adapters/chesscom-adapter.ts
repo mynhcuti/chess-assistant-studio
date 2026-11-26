@@ -292,6 +292,29 @@ export class ChessComAdapter implements BoardAdapter {
     return raw.replace(/[?!+#]+$/, (m) => (m.includes('#') ? '#' : m.includes('+') ? '+' : ''));
   }
 
+  scrapeMoveHistory(): string[] {
+    const listSelectors = [
+      'wc-simple-move-list .main-line-ply',
+      'wc-move-list .node',
+      '.vertical-move-list .node',
+      'vertical-move-list .node',
+      '.move-list .node',
+    ];
+
+    for (const sel of listSelectors) {
+      const nodes = Array.from(document.querySelectorAll<HTMLElement>(sel));
+      if (nodes.length === 0) continue;
+
+      const moves: string[] = [];
+      for (const node of nodes) {
+        const san = this.extractSanFromNode(node);
+        if (san) moves.push(san);
+      }
+      if (moves.length > 0) return moves;
+    }
+    return [];
+  }
+
   private scrapePlacement(boardEl: HTMLElement): string | null {
     const rect = boardEl.getBoundingClientRect();
     const flipped = this.isFlipped(boardEl);
